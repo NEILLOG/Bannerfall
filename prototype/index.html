@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bannerfall 守城試玩</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="castle blue"><span>主堡 <b id="hp"></b></span><i><u id="hpbar"></u></i></div>
+  <div class="force"><span>兵力 <b id="pts"></b><small id="regen"></small></span><div id="pips"></div></div>
+  <div class="clock"><b id="wave"></b><span id="phase"></span></div>
+  <div class="tools">
+    <button id="call" class="primary">開戰</button><button id="pause">暫停</button><button id="speed">1×</button><button id="menu">設定</button>
+  </div>
+</header>
+
+<main>
+  <canvas id="field" aria-label="三路戰場"></canvas>
+  <div id="log" aria-live="polite"></div>
+  <div id="pop" hidden></div>
+</main>
+
+<div id="hand"></div>
+
+<dialog id="start">
+  <h1>Bannerfall</h1>
+  <p>守住左邊的主堡，撐過 10 波敵軍。</p>
+  <ol>
+    <li><b>出兵：</b>點左邊主堡的「出兵」，選兵種。蓋好的哨站也能點。</li>
+    <li><b>駐紮：</b>拖移旗子，兵會跟著守在那裡。拖到別路，就把整批兵調過去。</li>
+    <li><b>關口：</b>點路上的關口就切換方向，紅線是敵軍會走的路。每轉一個敵人都會磨損，破了敵人就一律直走。</li>
+    <li><b>升級與建造：</b>點關口下方的「升級」，或兵守住的「＋」空地，各花 1 點。</li>
+    <li><b>修關口：</b>兵守在關口附近、沒有敵人時會慢慢修好。</li>
+  </ol>
+  <p class="legend"><span>■ 盾兵：擋在前面，正面遠程傷害 -60%</span><span>⬢ 長槍兵：近戰主力，能隔著盾兵攻擊，對敵方刺客和首領傷害加倍</span><span>▲ 弓兵：後排遠程，在上路可側射中路</span><span>◆ 刺客：用手牌召喚，平時隱形，繞到背後先殺弓手和攻城槌</span></p>
+  <p class="legend"><span>敵方刺客不理關口、直接往前衝；攻城槌不打兵，專拆關口和建築。</span></p>
+  <p>暫停時也能下所有指令，慢慢想沒關係。</p>
+  <div class="row">
+    <label>難度 <select id="level"><option value="easy">簡單</option><option value="normal" selected>普通</option><option value="hard">困難</option></select></label>
+    <button id="go" class="primary">開始守城</button>
+  </div>
+  <details><summary>調整數值</summary><div id="tune"></div><button id="reset">恢復預設值</button></details>
+  <details><summary>鍵盤操作</summary><p>Q W E 選擇哪一路出兵，1 2 3 選兵種，← → 移動旗子，A S D 切換上／中／下路關口，Z X C V 打牌（加 Shift 棄牌），空白鍵暫停</p></details>
+  <p><a href="v05/index.html">玩上一版（兩軍對戰 v0.5）</a></p>
+  <button id="resume" hidden>回到戰場</button>
+</dialog>
+
+<dialog id="reward"><h1 id="rtitle"></h1><p>選一張加入卡池，下次補牌就會抽到。</p><div id="offers"></div><button id="skip">都不拿</button></dialog>
+<dialog id="end">
+  <h1 id="result"></h1><p id="length"></p><table id="stats"></table>
+  <div class="row"><button id="again" class="primary">再玩一場</button><button id="tomenu">調整設定</button></div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="sim.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

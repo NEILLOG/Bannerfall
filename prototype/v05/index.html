@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bannerfall 機制試玩</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="castle blue"><span>我方主堡 <b id="hp0"></b></span><i><u id="bar0"></u></i></div>
+  <div class="clock"><b id="time">0:00</b><span id="phase"></span></div>
+  <div class="castle red"><span>敵方主堡 <b id="hp1"></b></span><i><u id="bar1"></u></i></div>
+  <div class="tools">
+    <button id="pause">暫停</button><button id="speed">1×</button><button id="menu">設定</button>
+  </div>
+</header>
+
+<main>
+  <canvas id="field" aria-label="三路戰場"></canvas>
+  <div id="log" aria-live="polite"></div>
+</main>
+
+<section class="controls">
+  <div class="panel">
+    <h2>1. 選出兵點</h2>
+    <div id="lanes"></div>
+    <div id="signs"></div>
+    <p id="bridges"></p>
+  </div>
+  <div class="panel">
+    <h2>2. 出兵 <small>每隻 1 點</small></h2>
+    <div class="points"><b id="pts"></b><div id="pips"></div><span id="regen"></span></div>
+    <div id="units"></div>
+  </div>
+  <div class="panel">
+    <h2>3. 手牌 <small>不花點數</small></h2>
+    <div id="hand"></div>
+  </div>
+</section>
+
+<dialog id="start">
+  <h1>Bannerfall</h1>
+  <p>拆掉右邊的紅色主堡就贏。</p>
+  <ol>
+    <li><b>選出兵點，再點兵種。</b>兵走到開著的路口會自動轉彎，金線是牠會走的路。</li>
+    <li><b>控制路口。</b>佔領上路或下路塔，就能切換旁邊的路標。吊橋每隔一段時間自動變化。敵我都受影響。</li>
+    <li><b>走到中場塔會自動佔領。</b>佔領約 5 秒，完成後兵會繼續前進。</li>
+    <li><b>花 1 點改造塔，立刻完成。</b>強化塔守得住；兵營能從前線出兵。選了不能換。</li>
+    <li><b>手牌留到對的時機。</b>留著或效果持續中都會佔格子。</li>
+  </ol>
+  <p class="legend"><span>■ 塔盾兵：擋正面箭矢，剋弩手和刺客</span><span>▲ 弩手：遠程輸出，在上路可射中路</span><span>◆ 刺客：經過下路森林會隱形，從背後秒殺弩手</span></p>
+  <div class="row">
+    <label>電腦 <select id="level"><option value="easy">簡單</option><option value="normal" selected>普通</option></select></label>
+    <button id="go" class="primary">開始對局</button>
+  </div>
+  <details><summary>調整數值</summary><div id="tune"></div><button id="reset">恢復預設值</button></details>
+  <details><summary>鍵盤操作</summary><p>Q W E 主堡三路，A S D 前線兵營，1 2 3 出兵，R F 切換路標，Z X C V 打牌（加 Shift 棄牌），空白鍵暫停</p></details>
+  <button id="resume" hidden>回到對局</button>
+</dialog>
+
+<dialog id="end">
+  <h1 id="result"></h1>
+  <p id="length"></p>
+  <table id="stats"></table>
+  <div class="row"><button id="again" class="primary">再玩一場</button><button id="tomenu">調整設定</button></div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="sim.js"></script>
+<script src="ai.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
