@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const BF = require('./config.js');
 require('./sim.js');
 
-const make = () => { const s = new BF.Sim(BF.CONFIG, 7); s.timer = 1e6; s.queue = []; return s; }; // 不會自動開波
+const make = () => { const s = new BF.Sim(BF.CONFIG, 7); s.timer = 1e6; s.foeMult = 1; return s; }; // 不會自動開波
 const run = (s, sec) => { for (let i = 0; i < Math.round(sec / 0.05); i++) s.step(0.05); };
 const ally = (s, type, lane, x) => s.unit(0, type, lane, x, BF.CONFIG.units[type].hp);
 const foe = (s, type, lane, x) => Object.assign(s.spawnFoe(type, lane), { x });
@@ -16,7 +16,7 @@ test('點數：開局 10，15 秒回 1 點，不超過上限', () => {
   run(s, 14.8); assert.equal(s.points, 9); run(s, 0.4); assert.equal(s.points, 10); run(s, 20); assert.equal(s.points, 10);
 });
 test('場上最多 12 隻兵', () => {
-  const s = make(); for (let i = 0; i < 15; i++) { s.points = 10; s.deploy('shield', 1); }
+  const s = make(); for (let i = 0; i < 15; i++) { s.points = 10; s.deploy('shield', i % 3); }
   assert.equal(s.count(), 12); run(s, 10); assert.equal(s.army.length, 12);
 });
 test('兵走到旗位停下，不會衝到地圖另一端', () => {
@@ -75,8 +75,8 @@ test('機關閘傷害轉彎的敵人；鐵閘耐久加倍；改造後不能換',
 test('據點：要先駐兵清場，蓋了不能換，被拆後可重蓋', () => {
   const s = make(); assert.equal(s.build(1, 'arrow'), false); ally(s, 'shield', 1, 13);
   const e = foe(s, 'ram', 1, 18); assert.equal(s.build(1, 'arrow'), false); e.hp = 0; run(s, 0.1);
-  assert.ok(s.build(1, 'arrow')); assert.equal(s.build(1, 'drum'), false);
-  s.sites[1].hp = 0; run(s, 0.1); assert.equal(s.sites[1].type, null); assert.ok(s.build(1, 'drum'));
+  assert.ok(s.build(1, 'arrow')); assert.equal(s.build(1, 'spikes'), false);
+  s.sites[1].hp = 0; run(s, 0.1); assert.equal(s.sites[1].type, null); assert.ok(s.build(1, 'spikes'));
 });
 test('出兵點：可選主堡或哨站；敵人貼近時哨站不能出兵', () => {
   const s = make(); assert.equal(s.deploy('bow', 0, 0), false); Object.assign(s.sites[0], { type: 'post', hp: 350, max: 350 });
@@ -124,4 +124,50 @@ test('波次：清完一波選牌，選的牌下一張抽到；守完 10 波獲�
 });
 test('主堡歸零就落敗', () => {
   const s = make(); s.castle.hp = 5; foe(s, 'ram', 1, 1); run(s, 1); assert.ok(s.over); assert.equal(s.won, false);
+});
+
+// ---- v0.9 進駐與投石車 ----
+const built = (s, id, type) => { const hp = BF.CONFIG.site.types[type].hp; Object.assign(s.sites[id], { type, hp, max: hp }); return s.sites[id]; };
+const inside = (s, id, ...types) => types.map((t) => { const u = ally(s, t, s.sites[id].lane, s.sites[id].x); assert.ok(s.station(u, id)); return u; });
+test('每面旗最多 4 隻：出兵、調兵、單隻移動都受限', () => {
+  const s = make(); for (let i = 0; i < 6; i++) s.deploy('bow', 1); assert.equal(s.onFlag(1), 4); assert.equal(s.points, 6); run(s, 3);
+  const a = [0, 1].map(() => ally(s, 'shield', 0, 13)); s.army.find((u) => u.home === 1).hp = 0; run(s, 0.1);
+  assert.equal(s.transfer(0, 1), 1); assert.equal(s.recall(a[1], 1), false); assert.ok(s.recall(a[1], 2));
+});
+test('進駐：走過去才生效，每座 3 格，離開後騰出位置；哨站和刺客不行', () => {
+  const s = make(); built(s, 1, 'arrow'); built(s, 0, 'post'); const u = ally(s, 'bow', 0, 13); assert.equal(s.station(u, 0), false);
+  assert.ok(s.station(u, 1)); assert.equal(s.manned(1).length, 0); assert.equal(s.onFlag(0), 0); run(s, 20); assert.ok(u.inside); assert.equal(u.lane, 1);
+  inside(s, 1, 'bow', 'bow'); assert.equal(s.station(ally(s, 'bow', 1, 13), 1), false);
+  assert.ok(s.recall(u, 1)); run(s, 0.1); assert.equal(u.inside, false); assert.equal(s.crew(1).length, 2);
+  assert.equal(s.station(ally(s, 'assassin', 1, 13), 1), false);
+});
+test('進駐中的兵不會被打；建築被拆後回到旗下', () => {
+  const s = make(); const t = built(s, 1, 'arrow'), [b] = inside(s, 1, 'bow'); run(s, 0.1); const e = foe(s, 'guard', 1, 14);
+  assert.equal(s.target(e), null); t.hp = 0; run(s, 0.1); assert.equal(b.post, null); assert.equal(b.inside, false); assert.ok(b.hp > 0);
+});
+test('箭塔：盾兵吸引攻擊並減傷；沒有盾兵時敵人直接走過', () => {
+  const s = make(); const t = built(s, 1, 'arrow'); t.cd = 1e9; const e = foe(s, 'guard', 1, 14); run(s, 4); assert.equal(t.hp, 350); assert.ok(e.x < 13); e.hp = 0;
+  inside(s, 1, 'shield'); run(s, 0.1); const k = foe(s, 'guard', 1, 14); run(s, 2); assert.ok(k.x > 13); assert.ok(t.hp < 350);
+  s.hitSite(t, 0); const hp = t.hp; s.hitSite(t, 100); assert.ok(Math.abs(hp - t.hp - 65) < 1e-6);
+});
+test('箭塔：長槍兵貫穿同路所有敵人；弓兵能打隔壁路', () => {
+  const s = make(); built(s, 1, 'arrow').cd = 1e9; inside(s, 1, 'spear'); run(s, 0.1); const a = foe(s, 'ram', 1, 17), b = foe(s, 'guard', 1, 19); s.step(0.05);
+  assert.equal(a.hp, 280 - 24); assert.equal(b.hp, 160 - 24);
+  const t = make(); built(t, 1, 'arrow').cd = 1e9; inside(t, 1, 'bow'); run(t, 0.1); const c = foe(t, 'ram', 0, 19); t.step(0.05); assert.equal(c.hp, 280 - 16);
+});
+test('拒馬：盾兵封路 3 秒後冷卻，連敵方刺客也擋', () => {
+  const s = make(); built(s, 1, 'spikes'); inside(s, 1, 'shield'); run(s, 0.1); const e = foe(s, 'runner', 1, 13.1); run(s, 2.8); assert.ok(e.x > 13); run(s, 1.5); assert.ok(e.x < 13);
+  const k = foe(s, 'runner', 1, 13.1); run(s, 1); assert.ok(k.x < 13);
+});
+test('拒馬：長槍兵重傷撞上的敵人一次；弓兵對減速敵人傷害加倍；有人時減速更多', () => {
+  const s = make(); built(s, 1, 'spikes'); const e = foe(s, 'guard', 1, 13.1); assert.equal(s.slow(e), 0.8); inside(s, 1, 'spear', 'spear'); run(s, 0.05); assert.equal(s.slow(e), 0.6);
+  run(s, 2); assert.equal(e.hp, 80);
+  const t = make(); built(t, 1, 'spikes'); inside(t, 1, 'bow'); run(t, 0.05); const r = foe(t, 'ram', 1, 16); t.step(0.05); assert.equal(r.hp, 280 - 32);
+});
+test('投石車：打最密集的地方，落地前走開就不會受傷，進駐的兵也不受傷', () => {
+  const s = make(); const far = ally(s, 'shield', 1, 16), near = [12, 12.5, 13].map((x) => ally(s, 'shield', 1, x)); const c = foe(s, 'catapult', 1, 20); s.lob(c, s.spec(c));
+  const k = s.shells[0]; assert.ok(k.x < 14); near[0].x = 5; k.t = 0; s.stepShells(0.05); s.resolve();
+  assert.equal(near[0].hp, 200); assert.equal(near[1].hp, 155); assert.equal(near[2].hp, 155); assert.equal(far.hp, 200);
+  const t = make(); const b = built(t, 1, 'arrow'), [u] = inside(t, 1, 'bow'); run(t, 0.05); const d = foe(t, 'catapult', 1, 20); t.lob(d, t.spec(d)); t.shells[0].t = 0; t.stepShells(0.05); t.resolve();
+  assert.equal(u.hp, 75); assert.equal(b.hp, 305);
 });

@@ -55,3 +55,6 @@ table { width:100%; border-collapse:collapse; } td, th { padding:4px 0; text-ali
   #hand { gap:5px; padding:6px 6px calc(6px + env(safe-area-inset-bottom)); } .card { height:118px; } .card .use { padding:6px; font-size:13px; } .card .use small { font-size:12px; } .card .drop { top:auto; bottom:4px; }
 }
 @media (max-height:480px) { .card { height:62px; } .card .use small:last-child { display:none; } header { padding:3px 10px; } }
+#pop .crew { display: flex; gap: 6px; }
+#pop .crew > :first-child { flex: 1; }
+#pop .full:empty { display: none; }

@@ -3,7 +3,7 @@
   const BF = (root.BF = root.BF || {});
   BF.CONFIG = {
     points: { start: 10, max: 10, regen: 15, waveBonus: 3 },
-    army: { cap: 12, gap: 0.5, leash: 6, homeHeal: 3 },
+    army: { cap: 12, flagCap: 4, gap: 0.5, leash: 6, homeHeal: 3 },
     map: {
       length: 40, laneY: [-4, 0, 5], flag: 13, flagRange: [3, 34],
       // 關口立在主要道路上。dir 0＝直走，-1＝轉到上面那路，1＝轉到下面那路；dirs 是可切換的方向
@@ -24,13 +24,17 @@
       },
     },
     site: {
-      cost: 1, reach: 3, danger: 6,
+      cost: 1, reach: 3, danger: 6, slots: 3,
       types: {
         post: { name: '哨站', icon: '哨', hp: 350, text: '這一路的新兵改從這裡出發' },
-        arrow: { name: '箭塔', icon: '箭', hp: 350, text: '射程 6，每秒 14 傷害', dmg: 14, range: 6 },
-        medic: { name: '醫護營', icon: '醫', hp: 350, text: '附近的兵每秒回 4 生命', heal: 4, range: 6 },
-        spikes: { name: '拒馬', icon: '拒', hp: 900, text: '很耐打，附近敵人減速 40%', slow: 0.6, range: 4 },
-        drum: { name: '戰鼓台', icon: '鼓', hp: 350, text: '附近的兵攻擊 +25%', mult: 1.25, range: 6 },
+        arrow: { name: '箭塔', icon: '箭', hp: 350, text: '沒人時只有微弱火力，進駐後依兵種變強', dmg: 6, range: 6,
+          // 進駐效果：guard 每名盾兵讓塔受到的傷害乘上這個值；spear 標槍貫穿；bow 射程，可打鄰路
+          guard: 0.65, spear: { dmg: 24, range: 7, cd: 2 }, bow: { range: 10 },
+          crew: { shield: '塔更耐打，並吸引敵人停下來攻擊', spear: '投擲標槍，貫穿同路所有敵人', bow: '射程加倍，能支援隔壁路' } },
+        spikes: { name: '拒馬', icon: '拒', hp: 600, text: '敵人減速 20%，有人進駐時減速 40%', slow: 0.8, manned: 0.6, range: 4,
+          // hold 每名盾兵封路秒數；recharge 封路後的冷卻；spear 每名長槍兵對撞上來的敵人造成的傷害；bow 對減速中敵人的倍率
+          hold: 3, recharge: 15, spear: 40, bow: 2,
+          crew: { shield: '敵人撞上時封路，每名 3 秒', spear: '撞上來的敵人受 40 重傷', bow: '對被減速的敵人傷害加倍' } },
       },
     },
     units: {
@@ -48,6 +52,8 @@
       archer: { name: '弓手', code: 'a', hp: 55, dmg: 12, range: 5, speed: 1, wear: 1, ranged: true },
       runner: { name: '刺客', code: 'k', hp: 60, dmg: 16, range: 1.5, speed: 1.6, wear: 0, straight: true },
       ram: { name: '攻城槌', code: 'r', hp: 280, dmg: 40, range: 1.5, speed: 0.6, wear: 0, siege: true, gateDmg: 2 },
+      // lob：對最密集的地方投石，落地前有預警；radius 是爆炸半徑；creep 是裝填時逼近到的距離
+      catapult: { name: '投石車', code: 'c', hp: 150, dmg: 45, range: 9, speed: 0.7, wear: 2, lob: true, cd: 4, creep: 5, flight: 1.4, radius: 1.8 },
       boss: { name: '攻城首領', code: 'B', hp: 1600, dmg: 35, range: 2, speed: 0.5, wear: 6 },
     },
     // 每波三路的敵人，依序進場
@@ -55,16 +61,16 @@
       ['', 'gggg', ''],
       ['ggggg', '', 'ggg'],
       ['', 'ssgggaa', 'gggg'],
-      ['ggggaa', 'ssgg', 'kkk'],
+      ['ggggaa', 'ssggc', 'kkk'],
       ['ggg', 'ssssggaaa', 'gggga'],
-      ['gggggaa', 'rrgg', 'kkkgg'],
-      ['ssssaaaa', 'ggggg', 'sggaaa'],
-      ['kkkk', 'rrssssaaa', 'gggggaa'],
-      ['ssssgggaa', 'sggaaa', 'rrkkk'],
-      ['sgggssaaa', 'Bssggaaa', 'ssssggaa'],
+      ['gggggaa', 'rrggc', 'kkkgg'],
+      ['ssssaaaac', 'ggggg', 'sggaaa'],
+      ['kkkk', 'rrssssaaac', 'gggggaa'],
+      ['ssssgggcaa', 'sggaaac', 'rrkkk'],
+      ['sgggssaaac', 'Bssggaaa', 'ssssggaac'],
     ],
     wave: { first: 25, prep: 20, gap: 1.5 },
-    level: { easy: 0.8, normal: 1, hard: 1.3 }, // 敵人生命與攻擊倍率
+    level: { easy: 0.8, normal: 1.15, hard: 1.5 }, // 敵人生命與攻擊倍率
     hand: { size: 4, draw: 10 },
     cards: {
       wall: { name: '盾牆號令', kind: '兵種', text: '盾兵受傷 -30%', dur: 20, count: 1, mult: 0.7 },

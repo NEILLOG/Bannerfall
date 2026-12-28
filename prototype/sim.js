@@ -15,10 +15,10 @@
 
   class Sim {
     constructor(cfg = BF.CONFIG, seed = Date.now(), level = 'normal') {
-      Object.assign(this, { cfg, rand: rng(seed), foeMult: cfg.level[level], time: 0, over: false, won: false, units: [], nextId: 1, queue: [], events: [], hits: [] });
+      Object.assign(this, { cfg, rand: rng(seed), foeMult: cfg.level[level], time: 0, over: false, won: false, units: [], nextId: 1, queue: [], events: [], hits: [], shells: [] });
       this.castle = { x: 0, hp: cfg.castle.hp, max: cfg.castle.hp, cd: 0 };
       this.gates = cfg.map.gates.map((g, id) => ({ ...g, id, dir: 0, type: null, hp: cfg.gate.hp, max: cfg.gate.hp, broken: false, cd: 0, turn: false }));
-      this.sites = cfg.map.sites.map((s, id) => ({ ...s, id, type: null, hp: 0, max: 0, cd: 0 }));
+      this.sites = cfg.map.sites.map((s, id) => ({ ...s, id, type: null, hp: 0, max: 0, cd: 0, hold: 0 }));
       this.flags = [0, 0, 0].map(() => cfg.map.flag); // 每路集結旗的 x 座標
       this.paths = this.gates.flatMap((g) => g.dirs.filter((d) => d).map((d) => ({ x: g.x, lanes: [g.lane, g.lane + d].sort() }))); // 連接兩路的小路
       this.wave = 0; // 目前（或下一波）的索引
@@ -31,7 +31,7 @@
       for (const [id, c] of Object.entries(cfg.cards)) for (let i = 0; i < c.count; i++) deck.push(id);
       this.deck = this.shuffle(deck); this.discard = [];
       this.hand = Array.from({ length: cfg.hand.size }, () => ({ state: 'held', card: this.deck.pop(), t: 0 }));
-      this.stats = { units: { shield: 0, spear: 0, bow: 0, assassin: 0 }, lost: 0, kills: 0, turned: 0, broken: 0, flips: 0, built: 0, razed: 0, moves: 0, cards: 0, capped: 0 };
+      this.stats = { units: { shield: 0, spear: 0, bow: 0, assassin: 0 }, lost: 0, kills: 0, turned: 0, broken: 0, flips: 0, built: 0, razed: 0, crewed: 0, moves: 0, cards: 0, capped: 0 };
     }
     shuffle(a) {
       for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -66,10 +66,38 @@
 
     // ---- 玩家指令 ----
     count() { return this.army.length + this.queue.length; }
+    // 旗下的兵（不含進駐中的，也不含召喚來的刺客）；onFlag 含排隊中的新兵
+    squad(lane) { return this.army.filter((u) => u.home === lane && u.post === null && u.type !== 'assassin'); }
+    onFlag(lane) { return this.squad(lane).length + this.queue.filter((q) => q.lane === lane).length; }
+    room(lane) { return Math.max(0, this.cfg.army.flagCap - this.onFlag(lane)); }
+    crew(id, type = null) { return this.army.filter((u) => u.post === id && (!type || u.type === type)); } // 含正在走過去的
+    manned(id, type = null) { return this.crew(id, type).filter((u) => u.inside); }
+    // 回傳不能進駐的原因；可以時回傳 null
+    crewBlock(u, id) {
+      const s = this.sites[id], t = s.type && this.cfg.site.types[s.type];
+      if (!t) return '這裡還沒有建築';
+      if (!t.crew) return `${t.name}不能進駐`;
+      if (!t.crew[u.type]) return '刺客不能進駐';
+      if (u.post !== id && this.crew(id).length >= this.cfg.site.slots) return `${t.name}已滿`;
+      return null;
+    }
+    station(u, id) {
+      if (this.over || this.crewBlock(u, id)) return false;
+      if (u.post === id) return true;
+      Object.assign(u, { post: id, home: this.sites[id].lane, inside: false }); this.stats.crewed++;
+      return true;
+    }
+    recall(u, lane) { // 讓一隻兵回到某一路的旗下
+      if (this.over) return false;
+      if (u.post === null && u.home === lane) return true;
+      if (u.type !== 'assassin' && !this.room(lane)) return false;
+      Object.assign(u, { post: null, home: lane, inside: false });
+      return true;
+    }
     // site：從哪個哨站出兵；不給就是主堡
     deploy(type, lane, site = null) {
       if (this.cfg.units[type].special) return false;
-      if (this.over || this.phase === 'reward' || this.points < 1 || (site !== null && !this.postReady(site)) || this.count() >= this.cfg.army.cap) return false;
+      if (this.over || this.phase === 'reward' || this.points < 1 || (site !== null && !this.postReady(site)) || this.count() >= this.cfg.army.cap || !this.room(lane)) return false;
       this.points--; this.stats.units[type]++;
       const last = this.queue.filter((q) => q.lane === lane).reduce((m, q) => Math.max(m, q.t), 0);
       this.queue.push({ type, lane, site, t: last + this.cfg.army.gap });
@@ -79,9 +107,10 @@
       const [a, b] = this.cfg.map.flagRange, v = Math.min(b, Math.max(a, x));
       if (this.flags[lane] !== v) { this.flags[lane] = v; this.stats.moves++; }
     }
-    transfer(from, to) { // 把一路的兵全部調到另一路，沿小路走過去
+    transfer(from, to) { // 把旗下的兵調到另一路，沿小路走過去；目的地滿了就只調得下的數量
       if (from === to) return 0;
-      const list = this.army.filter((u) => u.home === from);
+      const scouts = this.army.filter((u) => u.home === from && u.type === 'assassin');
+      const list = [...this.squad(from).slice(0, this.room(to)), ...scouts];
       list.forEach((u) => (u.home = to));
       return list.length;
     }
@@ -113,7 +142,7 @@
       if (this.over || this.siteBlock(id)) return false;
       this.points -= this.cfg.site.cost; this.stats.built++;
       const hp = this.cfg.site.types[type].hp;
-      Object.assign(this.sites[id], { type, hp, max: hp, cd: 0 });
+      Object.assign(this.sites[id], { type, hp, max: hp, cd: 0, hold: 0 });
       return true;
     }
     canPlay(i) { const s = this.hand[i]; return !this.over && this.phase !== 'reward' && s?.state === 'held' && !this.active(s.card); }
@@ -160,6 +189,7 @@
       for (const g of this.gates) this.stepGate(g, dt);
       for (const u of this.units) if (u.hp > 0) (u.team ? this.stepFoe(u, dt) : this.stepSoldier(u, dt));
       for (const s of this.sites) if (s.type) this.stepSite(s, dt);
+      this.stepShells(dt);
       this.stepCastle(dt);
       this.resolve();
       if (this.castle.hp <= 0) { this.castle.hp = 0; this.over = true; return; }
@@ -193,7 +223,7 @@
       this.offers = this.shuffle(Object.keys(this.cfg.cards)).slice(0, 3);
     }
     unit(team, type, lane, x, hp) {
-      const u = { id: this.nextId++, team, type, lane, home: lane, x, y: this.cfg.map.laneY[lane], hp, max: hp, cd: 0, facing: team ? -1 : 1, rung: null, to: null, reveal: 0, stealth: !team && type === 'assassin', stabbed: new Set() };
+      const u = { id: this.nextId++, team, type, lane, home: lane, x, y: this.cfg.map.laneY[lane], hp, max: hp, cd: 0, facing: team ? -1 : 1, rung: null, to: null, post: null, inside: false, spiked: new Set(), reveal: 0, stealth: !team && type === 'assassin', stabbed: new Set() };
       this.units.push(u);
       return u;
     }
@@ -228,7 +258,7 @@
     pos(o) { return o.rung === null || o.rung === undefined ? o.x : o.y; }
     dist(a, b) { return a.lane === b.lane ? Math.abs(this.pos(a) - this.pos(b)) : Math.hypot(a.x - b.x, a.y - b.y); }
     nearest(list, o) { return list.reduce((b, e) => (!b || this.dist(e, o) < this.dist(b, o) ? e : b), null); }
-    enemies(u) { return this.units.filter((e) => e.team !== u.team && e.hp > 0 && !e.stealth); }
+    enemies(u) { return this.units.filter((e) => e.team !== u.team && e.hp > 0 && !e.stealth && !e.inside); }
     // 遠程可以打小路上的敵人；高地還能側射中路
     canHit(u, e) {
       const c = this.spec(u);
@@ -239,10 +269,10 @@
       const list = this.enemies(u).filter((e) => this.canHit(u, e)), same = list.filter((e) => e.lane === u.lane);
       return this.nearest(same.length ? same : list, u);
     }
-    near(kind, u) { return this.sites.some((s) => s.type === kind && s.lane === u.lane && Math.abs(s.x - u.x) <= this.cfg.site.types[kind].range); }
+    near(kind, u) { return this.sites.find((s) => s.type === kind && s.lane === u.lane && Math.abs(s.x - u.x) <= this.cfg.site.types[kind].range); }
     power(u) {
       if (u.team) return this.foeMult;
-      return (this.near('drum', u) ? this.cfg.site.types.drum.mult : 1) * (this.active('fury') ? this.cfg.cards.fury.mult : 1);
+      return this.active('fury') ? this.cfg.cards.fury.mult : 1;
     }
     face(u, e) { if (e.lane === u.lane && this.dist(u, e) > 0) u.facing = Math.sign(this.pos(e) - this.pos(u)); }
     strike(u, e) {
@@ -255,7 +285,7 @@
         if ((this.pos(u) - this.pos(e)) * e.facing < 0 && !u.stabbed.has(e.id)) { dmg = c.backstab; this.emit('stab', { x: e.x, y: e.y }); }
         u.stabbed.add(e.id); u.reveal = c.reveal; u.stealth = false;
       }
-      u.cd = !u.team && u.type === 'bow' && this.active('volley') ? 1 / this.cfg.cards.volley.mult : 1;
+      if (u.team) u.cd = 1; else this.reload(u);
       this.hurt(e, dmg * this.power(u), c.ranged ? u : null, u);
       if (c.ranged) this.emit('shot', { team: u.team, x: u.x, y: u.y, tx: e.x, ty: e.y });
     }
@@ -272,20 +302,25 @@
       u.cd = Math.max(0, u.cd - dt);
       u.reveal = Math.max(0, u.reveal - dt);
       if (u.type === 'assassin') u.stealth = u.reveal <= 0;
-      let heal = this.near('medic', u) ? this.cfg.site.types.medic.heal : 0;
-      if (u.x <= 6) heal += A.homeHeal;
-      u.hp = Math.min(u.max, u.hp + heal * dt);
+      if (u.x <= 6) u.hp = Math.min(u.max, u.hp + A.homeHeal * dt);
       const step = c.speed * dt * (this.active('march') ? this.cfg.cards.march.mult : 1);
 
       if (u.rung !== null) return this.walkRung(u, step);
       if (u.home !== u.lane) return this.changeLane(u, step); // 調路或撤退時不戀戰
+      if (u.post !== null) {
+        const s = this.sites[u.post];
+        if (u.inside) return this.fightInside(u, s);
+        this.walk(u, s.x, step);
+        if (u.x === s.x) { u.inside = true; this.emit('crewed', { site: s.id, unit: u.type }); }
+        return;
+      }
       const flag = this.flags[u.lane];
       const slot = Math.max(0.5, flag + { shield: 0.5, spear: -0.4, assassin: -0.4, bow: -1.4 }[u.type] - (u.id % 3) * 0.4);
       if (u.x - flag > A.leash + 1.5 && u.type !== 'assassin') return this.walk(u, slot, step);
 
       if (u.type === 'assassin') {
         const list = this.enemies(u).filter((e) => e.lane === u.lane && Math.abs(e.x - flag) <= c.hunt);
-        const prey = this.nearest(list.filter((e) => this.spec(e).ranged || this.spec(e).siege), u) || this.nearest(list, u);
+        const prey = this.nearest(list.filter((e) => this.spec(e).ranged || this.spec(e).siege || this.spec(e).lob), u) || this.nearest(list, u);
         if (!prey) return this.walk(u, slot, step);
         const behind = prey.x - prey.facing;
         if (u.stealth ? Math.abs(u.x - behind) < 0.3 : this.dist(u, prey) <= c.range) return this.strike(u, prey);
@@ -296,6 +331,26 @@
       const chase = this.nearest(this.enemies(u).filter((e) => e.lane === u.lane && Math.abs(e.x - flag) <= A.leash), u);
       this.walk(u, chase ? chase.x : slot, step);
     }
+    reload(u, sec = 1) { u.cd = sec / (u.type === 'bow' && this.active('volley') ? this.cfg.cards.volley.mult : 1); }
+    // 進駐中的兵：同一種兵在不同建築裡有不同打法（盾兵的效果寫在 hitSite、taunt 與 stepFoe）
+    fightInside(u, s) {
+      if (u.cd > 0 || u.type === 'shield') return;
+      const c = this.spec(u), t = this.cfg.site.types[s.type], foes = this.enemies(u), power = this.power(u);
+      if (s.type === 'arrow' && u.type === 'spear') {
+        const list = foes.filter((e) => e.lane === s.lane && Math.abs(e.x - s.x) <= t.spear.range);
+        if (!list.length) return;
+        const dir = Math.sign(this.nearest(list, u).x - s.x) || 1, line = list.filter((e) => (e.x - s.x) * dir >= 0);
+        line.forEach((e) => this.hurt(e, t.spear.dmg * (c.bonus.includes(e.type) ? c.mult : 1) * power, null, u));
+        this.reload(u, t.spear.cd); this.emit('javelin', { x: s.x, y: u.y, tx: s.x + dir * t.spear.range, ty: u.y });
+      } else if (s.type === 'arrow') {
+        const e = this.nearest(foes.filter((k) => Math.hypot(k.x - s.x, k.y - u.y) <= t.bow.range), u);
+        if (e) this.shotFrom(u, e, c.dmg * power);
+      } else if (u.type === 'bow') {
+        const e = this.target(u);
+        if (e) this.shotFrom(u, e, c.dmg * power * (this.near('spikes', e) ? t.bow : 1));
+      }
+    }
+    shotFrom(u, e, dmg) { this.reload(u); this.hurt(e, dmg, u, u); this.emit('shot', { team: 0, x: u.x, y: u.y - 1, tx: e.x, ty: e.y }); }
     walk(u, x, step) {
       const d = x - u.x;
       if (Math.abs(d) <= step) { u.x = x; if (!u.team) u.facing = 1; return; }
@@ -317,16 +372,21 @@
     stepFoe(u, dt) {
       const c = this.spec(u);
       u.cd = Math.max(0, u.cd - dt);
-      const t = c.siege ? null : this.target(u);
+      if (c.lob && this.lob(u, c)) return;
+      const bait = !c.straight && !c.siege && !c.lob && u.rung === null && this.sites.find((s) => s.type === 'arrow' && s.lane === u.lane && u.x >= s.x - 0.5 && u.x - s.x <= c.range && this.manned(s.id, 'shield').length);
+      if (bait) return this.smash(u, () => this.hitSite(bait, c.dmg), bait.x); // 盾兵守的箭塔會吸引攻擊
+      const t = c.siege || c.lob ? null : this.target(u);
       if (t) return this.strike(u, t);
-      const step = c.speed * dt * (u.rung === null && this.near('spikes', u) ? this.cfg.site.types.spikes.slow : 1);
+      const step = c.speed * dt * this.slow(u);
       u.facing = -1;
       if (u.rung !== null) return this.walkRung(u, step);
 
-      const site = !c.straight && this.sites.find((s) => s.type && s.lane === u.lane && u.x >= s.x - 0.5 && u.x - s.x <= c.range);
-      if (site) return this.smash(u, () => { if (!this.active('masonry')) site.hp -= c.dmg; }, site.x);
+      const site = c.siege && this.sites.find((s) => s.type && s.lane === u.lane && u.x >= s.x - 0.5 && u.x - s.x <= c.range);
+      if (site) return this.smash(u, () => this.hitSite(site, c.dmg), site.x); // 只有攻城槌會主動拆建築
       if (u.x <= c.range) return this.smash(u, () => { this.castle.hp -= c.dmg; }, 0);
 
+      const spikes = this.sites.find((s) => s.type === 'spikes' && s.lane === u.lane && u.x > s.x && u.x - step <= s.x);
+      if (spikes && this.bump(u, spikes)) return;
       const g = this.gates.find((k) => k.lane === u.lane && u.x > k.x && u.x - step <= k.x);
       if (g) {
         if (this.active('seal')) return;
@@ -345,13 +405,53 @@
       }
       u.x -= step;
     }
+    slow(u) {
+      const s = u.rung === null && this.near('spikes', u), c = this.cfg.site.types.spikes;
+      return !s ? 1 : this.manned(s.id).length ? c.manned : c.slow;
+    }
+    bump(u, s) { // 敵人撞上拒馬；回傳 true 代表被擋住
+      const c = this.cfg.site.types.spikes, spears = this.manned(s.id, 'spear').length, shields = this.manned(s.id, 'shield').length;
+      if (!u.spiked.has(s.id)) {
+        u.spiked.add(s.id);
+        if (spears) { this.hits.push({ e: u, dmg: c.spear * spears, by: null }); this.emit('spiked', { x: u.x, y: u.y }); }
+      }
+      if (s.hold <= 0 && s.cd <= 0 && shields) { s.hold = c.hold * shields; s.cd = s.hold + c.recharge; }
+      return s.hold > 0;
+    }
+    hitSite(s, dmg) {
+      if (this.active('masonry')) return;
+      s.hp -= dmg * (s.type === 'arrow' ? this.cfg.site.types.arrow.guard ** this.manned(s.id, 'shield').length : 1);
+    }
+    // 投石車：瞄準射程內最密集的地方；建築算 2 個目標。裝填時繼續逼近，避免停在打不到的地方對峙。回傳 false 代表繼續前進
+    lob(u, c) {
+      if (u.rung !== null) return false;
+      const near = (x) => Math.abs(u.x - x) <= c.range;
+      const men = this.enemies(u).filter((e) => e.lane === u.lane && near(e.x));
+      const spots = [...men.map((e) => ({ x: e.x, n: men.filter((k) => Math.abs(k.x - e.x) <= c.radius).length })), ...this.sites.filter((s) => s.type && s.lane === u.lane && near(s.x)).map((s) => ({ x: s.x, n: 2 }))];
+      if (!spots.length) return false;
+      if (u.cd > 0) return spots.some((s) => Math.abs(u.x - s.x) <= c.creep);
+      const best = spots.reduce((b, s) => (s.n > b.n ? s : b));
+      u.cd = c.cd; this.shells.push({ x: best.x, fx: u.x, lane: u.lane, t: c.flight, max: c.flight, r: c.radius, dmg: c.dmg });
+      return true;
+    }
+    stepShells(dt) {
+      this.shells = this.shells.filter((k) => {
+        if ((k.t -= dt) > 0) return true;
+        this.army.forEach((u) => { if (!u.inside && u.lane === k.lane && Math.abs(u.x - k.x) <= k.r) this.hurt(u, k.dmg * this.foeMult, null); });
+        this.sites.forEach((s) => { if (s.type && s.lane === k.lane && Math.abs(s.x - k.x) <= k.r) this.hitSite(s, k.dmg * this.foeMult); });
+        this.emit('boom', { x: k.x, y: this.cfg.map.laneY[k.lane], r: k.r });
+        return false;
+      });
+    }
     smash(u, hit, x) {
       if (u.cd > 0) return;
-      u.cd = 1; hit();
+      u.cd = this.spec(u).cd || 1; hit();
       if (this.spec(u).ranged) this.emit('shot', { team: 1, x: u.x, y: u.y, tx: x, ty: u.y });
     }
     stepSite(s, dt) {
-      if (s.hp <= 0) { this.emit('razed', { name: this.cfg.site.types[s.type].name, lane: s.lane }); this.stats.razed++; Object.assign(s, { type: null, hp: 0, max: 0 }); return; }
+      if (s.hp <= 0) { this.emit('razed', { name: this.cfg.site.types[s.type].name, lane: s.lane }); this.stats.razed++; this.crew(s.id).forEach((u) => Object.assign(u, { post: null, inside: false })); Object.assign(s, { type: null, hp: 0, max: 0, cd: 0, hold: 0 }); return; }
+      s.hold = Math.max(0, s.hold - dt);
+      if (s.type === 'spikes') s.cd = Math.max(0, s.cd - dt);
       if (s.type !== 'arrow') return;
       s.cd = Math.max(0, s.cd - dt);
       const c = this.cfg.site.types.arrow;

@@ -1,7 +1,7 @@
 // 自動玩家的通關統計：node balance.js 60
 const BF = require('./config.js'); require('./sim.js'); require('./bot.js');
 const N = Number(process.argv[2]) || 60;
-for (const level of ['easy', 'normal', 'hard']) for (const style of ['idle', 'straight', 'smart']) {
+for (const level of ['easy', 'normal', 'hard']) for (const style of ['idle', 'straight', 'field', 'smart']) {
   let won = 0, time = 0, hp = 0, broken = 0; const lost = {};
   for (let i = 0; i < N; i++) {
     const s = new BF.Sim(BF.CONFIG, i + 1, level), b = new BF.Bot(s, style);
